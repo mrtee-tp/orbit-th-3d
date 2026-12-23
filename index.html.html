@@ -1,0 +1,1499 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>OrbitTH 3D — ระบบติดตาม ISS และดาวเทียมวงโคจรโลก</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Google Fonts: Inter, Noto Sans Thai, JetBrains Mono -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+Thai:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+    <!-- Font Awesome Icons -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+    <!-- Three.js & TrackballControls (สำหรับหมุนได้อิสระทุกมิติ ไม่มีล็อคขั้วโลก) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/TrackballControls.js"></script>
+
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['"Noto Sans Thai"', 'Inter', 'sans-serif'],
+                        mono: ['"JetBrains Mono"', 'monospace'],
+                    }
+                }
+            }
+        }
+    </script>
+
+    <style>
+        html, body {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background-color: #000000;
+            color: #f1f5f9;
+            user-select: none;
+            -webkit-font-smoothing: antialiased;
+        }
+        #canvas-container {
+            position: fixed;
+            inset: 0;
+            width: 100vw;
+            height: 100vh;
+            background: #000000;
+            z-index: 0;
+        }
+        /* Minimal dark glassmorphism HUD */
+        .hud {
+            background: rgba(8, 12, 20, 0.72);
+            backdrop-filter: blur(14px);
+            -webkit-backdrop-filter: blur(14px);
+            border: 1px solid rgba(148, 163, 184, 0.16);
+            box-shadow: 0 12px 32px rgba(0, 0, 0, 0.65);
+        }
+        .hud-btn {
+            background: rgba(15, 23, 42, 0.65);
+            border: 1px solid rgba(148, 163, 184, 0.22);
+            transition: all 0.18s ease;
+        }
+        .hud-btn:hover {
+            background: rgba(30, 41, 59, 0.88);
+            border-color: rgba(56, 189, 248, 0.55);
+            color: #ffffff;
+        }
+        .hud-btn.active {
+            background: rgba(14, 165, 233, 0.24);
+            border-color: rgba(56, 189, 248, 0.75);
+            color: #e0f2fe;
+            box-shadow: 0 0 14px rgba(14, 165, 233, 0.22);
+        }
+        /* Thin Scrollbar */
+        ::-webkit-scrollbar { width: 4px; height: 4px; }
+        ::-webkit-scrollbar-track { background: transparent; }
+        ::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.28); border-radius: 9999px; }
+        ::-webkit-scrollbar-thumb:hover { background: rgba(56, 189, 248, 0.6); }
+
+        #hover-label {
+            position: fixed;
+            pointer-events: none;
+            z-index: 40;
+            transform: translate(-50%, -140%);
+            transition: opacity 0.12s ease;
+        }
+        .no-scrollbar::-webkit-scrollbar { display: none; }
+        .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+    </style>
+</head>
+<body class="font-sans">
+
+    <!-- Pure Black 3D WebGL Canvas -->
+    <div id="canvas-container"></div>
+
+    <!-- Hover Tooltip for 3D Satellites -->
+    <div id="hover-label" class="opacity-0 px-2.5 py-1 rounded-lg bg-black/85 border border-sky-400/50 text-[11px] font-medium text-sky-100 whitespace-nowrap shadow-xl backdrop-blur-md">
+        <span id="hover-label-text">ISS</span>
+    </div>
+
+    <!-- TOP BAR -->
+    <header class="fixed top-3 left-3 right-3 z-20 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
+        <!-- Brand & Live API Status -->
+        <div class="hud rounded-2xl px-3.5 py-2 flex items-center gap-3 pointer-events-auto">
+            <div class="relative flex items-center justify-center w-8 h-8 rounded-xl bg-sky-500/15 border border-sky-400/35 text-sky-300">
+                <i class="fa-solid fa-earth-asia text-base"></i>
+                <span id="live-dot" class="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-400 border-2 border-black"></span>
+            </div>
+            <div>
+                <h1 class="text-sm sm:text-[15px] font-bold tracking-wide text-white leading-none flex items-center gap-2">
+                    OrbitTH <span class="text-sky-400">3D</span>
+                    <span id="data-source-badge" class="text-[9px] font-mono font-medium px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">LIVE</span>
+                </h1>
+                <p class="text-[10px] text-slate-400 mt-0.5 hidden sm:block">ระบบติดตาม ISS และดาวเทียมวงโคจรโลก</p>
+            </div>
+        </div>
+
+        <!-- Center Time Multiplier & Clocks -->
+        <div class="hud rounded-2xl px-2.5 py-1.5 flex items-center gap-2 pointer-events-auto">
+            <div class="hidden lg:flex items-center gap-3 pr-2 border-r border-slate-700/70 text-[10px] font-mono">
+                <div><span class="text-slate-400">UTC </span><span id="clock-utc" class="text-slate-100 font-semibold">--:--:--</span></div>
+                <div><span class="text-amber-400/90">ICT </span><span id="clock-ict" class="text-amber-200 font-semibold">--:--:--</span></div>
+            </div>
+            <div class="flex items-center gap-1">
+                <button id="btn-play-pause" class="hud-btn w-7 h-7 rounded-lg flex items-center justify-center text-sky-300" title="เล่น / หยุดชั่วคราว">
+                    <i class="fa-solid fa-pause text-[10px]"></i>
+                </button>
+                <button data-speed="1" class="speed-btn hud-btn active px-2 h-7 rounded-lg text-[10px] font-mono font-semibold">1x</button>
+                <button data-speed="10" class="speed-btn hud-btn px-2 h-7 rounded-lg text-[10px] font-mono">10x</button>
+                <button data-speed="100" class="speed-btn hud-btn px-2 h-7 rounded-lg text-[10px] font-mono">100x</button>
+                <button data-speed="500" class="speed-btn hud-btn px-2 h-7 rounded-lg text-[10px] font-mono">500x</button>
+            </div>
+        </div>
+
+        <!-- Quick Camera Actions -->
+        <div class="flex items-center gap-1.5 pointer-events-auto">
+            <button id="btn-follow-sat" class="hud-btn active rounded-xl px-2.5 py-2 text-[11px] font-medium flex items-center gap-1.5" title="สลับโหมดติดตามดาวเทียม">
+                <i class="fa-solid fa-crosshairs text-sky-400"></i>
+                <span class="hidden sm:inline">ติดตาม ISS</span>
+            </button>
+            <button id="btn-focus-th" class="hud-btn rounded-xl px-2.5 py-2 text-[11px] font-medium flex items-center gap-1.5" title="โฟกัสประเทศไทย">
+                <i class="fa-solid fa-location-dot text-amber-400"></i>
+                <span class="hidden sm:inline">โฟกัสไทย</span>
+            </button>
+            <button id="btn-focus-moon" class="hud-btn rounded-xl px-2.5 py-2 text-[11px] font-medium flex items-center gap-1.5" title="โฟกัสดวงจันทร์">
+                <i class="fa-solid fa-moon text-slate-200"></i>
+                <span class="hidden sm:inline">ดวงจันทร์</span>
+            </button>
+            <button id="btn-reset-view" class="hud-btn rounded-xl px-2.5 py-2 text-[11px] font-medium flex items-center gap-1.5" title="รีเซ็ตมุมมองกลับตำแหน่งเริ่มต้น">
+                <i class="fa-solid fa-rotate-left text-slate-300"></i>
+                <span class="hidden sm:inline">รีเซ็ตมุมมอง</span>
+            </button>
+        </div>
+    </header>
+
+    <!-- LEFT COLLAPSIBLE PANEL: SATELLITE LIST -->
+    <aside id="left-panel" class="fixed top-20 left-3 bottom-4 w-72 sm:w-76 z-20 flex flex-col transition-transform duration-300 ease-out pointer-events-auto">
+        <div class="hud rounded-2xl flex flex-col h-full overflow-hidden">
+            <div class="px-3.5 py-2.5 border-b border-slate-700/50 flex items-center justify-between">
+                <div class="flex items-center gap-2 text-xs font-semibold text-white">
+                    <i class="fa-solid fa-satellite text-sky-400"></i>
+                    <span>ดาวเทียม (<span id="sat-count">0</span>)</span>
+                </div>
+                <button id="btn-collapse-left" class="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-white/10 transition" title="ซ่อนรายการ">
+                    <i class="fa-solid fa-chevron-left text-[11px]"></i>
+                </button>
+            </div>
+
+            <!-- Search -->
+            <div class="p-2.5 pb-1.5">
+                <div class="relative">
+                    <i class="fa-solid fa-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 text-[11px]"></i>
+                    <input id="search-input" type="text" placeholder="ค้นหาชื่อ หรือ NORAD ID..." class="w-full bg-black/50 border border-slate-700/70 focus:border-sky-400/70 focus:outline-none rounded-xl pl-8 pr-3 py-1.5 text-xs text-white placeholder-slate-500 transition">
+                </div>
+            </div>
+
+            <!-- Category Pills -->
+            <div class="px-2.5 pb-2 flex gap-1.5 overflow-x-auto no-scrollbar" id="cat-filters">
+                <button data-cat="all" class="cat-btn hud-btn active whitespace-nowrap px-2.5 py-1 rounded-lg text-[10px] font-medium">ทั้งหมด</button>
+                <button data-cat="station" class="cat-btn hud-btn whitespace-nowrap px-2.5 py-1 rounded-lg text-[10px] font-medium">สถานีอวกาศ</button>
+                <button data-cat="thai" class="cat-btn hud-btn whitespace-nowrap px-2.5 py-1 rounded-lg text-[10px] font-medium">ดาวเทียมไทย</button>
+                <button data-cat="science" class="cat-btn hud-btn whitespace-nowrap px-2.5 py-1 rounded-lg text-[10px] font-medium">วิจัย/อากาศ</button>
+                <button data-cat="comms" class="cat-btn hud-btn whitespace-nowrap px-2.5 py-1 rounded-lg text-[10px] font-medium">Starlink</button>
+                <button data-cat="nav" class="cat-btn hud-btn whitespace-nowrap px-2.5 py-1 rounded-lg text-[10px] font-medium">GPS</button>
+            </div>
+
+            <!-- List -->
+            <div id="sat-list" class="flex-1 overflow-y-auto px-2.5 pb-2.5 space-y-1.5"></div>
+
+            <!-- Ground Station Footer -->
+            <div class="px-3.5 py-2 bg-black/40 border-t border-slate-800/80 text-[10px] flex items-center justify-between">
+                <span class="text-slate-400"><i class="fa-solid fa-tower-broadcast text-amber-400 mr-1"></i>สถานีอ้างอิง</span>
+                <span class="text-amber-300 font-mono">กรุงเทพฯ 13.76°N, 100.50°E</span>
+            </div>
+        </div>
+    </aside>
+
+    <!-- Open Left Panel Button -->
+    <button id="btn-expand-left" class="fixed top-20 left-3 z-10 hud-btn rounded-xl px-3 py-2 text-xs text-sky-200 hidden items-center gap-2">
+        <i class="fa-solid fa-list-ul"></i><span>รายการ</span>
+    </button>
+
+    <!-- RIGHT COLLAPSIBLE PANEL: TELEMETRY & LAYERS -->
+    <aside id="right-panel" class="fixed top-20 right-3 max-h-[calc(100vh-6rem)] w-72 sm:w-76 z-20 flex flex-col transition-transform duration-300 ease-out pointer-events-auto">
+        <div class="hud rounded-2xl flex flex-col overflow-hidden">
+            <div class="px-3.5 py-2.5 border-b border-slate-700/50 flex items-center justify-between">
+                <div class="flex items-center gap-2 min-w-0">
+                    <span id="tel-dot" class="w-2.5 h-2.5 rounded-full bg-sky-400 shrink-0 shadow-[0_0_8px_currentColor]"></span>
+                    <h2 id="tel-name" class="text-xs sm:text-sm font-bold text-white truncate">ISS (สถานีอวกาศนานาชาติ)</h2>
+                </div>
+                <button id="btn-collapse-right" class="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-white/10 transition" title="ซ่อนข้อมูล">
+                    <i class="fa-solid fa-chevron-right text-[11px]"></i>
+                </button>
+            </div>
+
+            <div class="p-3.5 space-y-3 overflow-y-auto">
+                <!-- Badges -->
+                <div class="flex flex-wrap items-center gap-1.5 text-[10px]">
+                    <span id="tel-norad" class="font-mono px-2 py-0.5 rounded-md bg-white/5 text-slate-300 border border-slate-700/80">NORAD: 25544</span>
+                    <span id="tel-cat" class="px-2 py-0.5 rounded-md bg-sky-500/15 text-sky-300 border border-sky-500/30">สถานีอวกาศ</span>
+                    <span id="tel-sunlit" class="px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                        <i class="fa-solid fa-sun mr-1"></i>รับแสงแดด
+                    </span>
+                </div>
+
+                <p id="tel-desc" class="text-[11px] text-slate-300 leading-relaxed"></p>
+
+                <!-- Telemetry Grid -->
+                <div class="grid grid-cols-2 gap-1.5">
+                    <div class="bg-black/45 border border-slate-800/90 rounded-xl p-2">
+                        <div class="text-[10px] text-slate-400">ละติจูด</div>
+                        <div id="tel-lat" class="font-mono text-xs font-semibold text-white mt-0.5">--.--°</div>
+                    </div>
+                    <div class="bg-black/45 border border-slate-800/90 rounded-xl p-2">
+                        <div class="text-[10px] text-slate-400">ลองจิจูด</div>
+                        <div id="tel-lon" class="font-mono text-xs font-semibold text-white mt-0.5">--.--°</div>
+                    </div>
+                    <div class="bg-black/45 border border-slate-800/90 rounded-xl p-2">
+                        <div class="text-[10px] text-slate-400">ความสูง (Altitude)</div>
+                        <div id="tel-alt" class="font-mono text-xs font-semibold text-sky-300 mt-0.5">--- km</div>
+                    </div>
+                    <div class="bg-black/45 border border-slate-800/90 rounded-xl p-2">
+                        <div class="text-[10px] text-slate-400">ความเร็ว (Velocity)</div>
+                        <div id="tel-vel" class="font-mono text-xs font-semibold text-emerald-300 mt-0.5">-- km/h</div>
+                    </div>
+                    <div class="bg-black/45 border border-slate-800/90 rounded-xl p-2">
+                        <div class="text-[10px] text-slate-400">คาบวงโคจร</div>
+                        <div id="tel-period" class="font-mono text-xs font-semibold text-slate-200 mt-0.5">-- นาที</div>
+                    </div>
+                    <div class="bg-black/45 border border-slate-800/90 rounded-xl p-2">
+                        <div class="text-[10px] text-slate-400">ความเอียงวงโคจร</div>
+                        <div id="tel-inc" class="font-mono text-xs font-semibold text-slate-200 mt-0.5">--.-°</div>
+                    </div>
+                </div>
+
+                <!-- Distance to Bangkok -->
+                <div class="rounded-xl p-2.5 bg-amber-500/10 border border-amber-500/25">
+                    <div class="flex items-center justify-between text-[10px]">
+                        <span class="text-amber-300 font-medium"><i class="fa-solid fa-radar mr-1"></i>ระยะห่างจากกรุงเทพฯ</span>
+                        <span id="tel-vis" class="px-1.5 py-0.5 rounded bg-black/40 text-slate-300">นอกขอบฟ้า</span>
+                    </div>
+                    <div id="tel-bkk-dist" class="font-mono text-base font-bold text-amber-200 mt-0.5">--- km</div>
+                </div>
+
+                <!-- Layer Toggles -->
+                <div class="pt-1 border-t border-slate-800/80">
+                    <div class="text-[10px] text-slate-400 uppercase tracking-wider mb-1.5">ชั้นข้อมูล 3 มิติ (Layers)</div>
+                    <div class="grid grid-cols-2 gap-1.5">
+                        <button id="toggle-orbits" class="hud-btn active py-1.5 rounded-lg text-[10px] font-medium flex items-center justify-center gap-1.5">
+                            <i class="fa-solid fa-circle-nodes"></i><span>เส้นวงโคจร</span>
+                        </button>
+                        <button id="toggle-footprint" class="hud-btn active py-1.5 rounded-lg text-[10px] font-medium flex items-center justify-center gap-1.5">
+                            <i class="fa-regular fa-circle-dot"></i><span>พื้นที่ครอบคลุม</span>
+                        </button>
+                        <button id="toggle-clouds" class="hud-btn active py-1.5 rounded-lg text-[10px] font-medium flex items-center justify-center gap-1.5">
+                            <i class="fa-solid fa-cloud"></i><span>ชั้นเมฆ</span>
+                        </button>
+                        <button id="toggle-lights" class="hud-btn active py-1.5 rounded-lg text-[10px] font-medium flex items-center justify-center gap-1.5">
+                            <i class="fa-solid fa-city"></i><span>แสงไฟเมือง</span>
+                        </button>
+                        <button id="toggle-globe-style" class="hud-btn active col-span-2 py-1.5 rounded-lg text-[10px] font-medium flex items-center justify-center gap-1.5 text-sky-200 border-sky-500/40">
+                            <i class="fa-solid fa-circle-half-stroke"></i><span id="globe-style-label">สไตล์ลูกโลก: มินิมอล (ขาว-ดำ)</span>
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </aside>
+
+    <!-- Open Right Panel Button -->
+    <button id="btn-expand-right" class="fixed top-20 right-3 z-10 hud-btn rounded-xl px-3 py-2 text-xs text-sky-200 hidden items-center gap-2">
+        <i class="fa-solid fa-gauge-high"></i><span>ข้อมูล</span>
+    </button>
+
+    <!-- Subtle Bottom-Center Hint -->
+    <div class="fixed bottom-3 left-1/2 -translate-x-1/2 z-10 pointer-events-none hidden md:block">
+        <div class="px-3 py-1 rounded-full bg-black/55 border border-slate-800/80 text-[10px] text-slate-400 backdrop-blur-sm">
+            ลากเพื่อหมุนอิสระ 360° • เลื่อนล้อเมาส์เพื่อซูม • คลิกขวาเพื่อแพน • คลิกที่ดาวเทียมเพื่อดูข้อมูล
+        </div>
+    </div>
+
+    <script>
+        // ==========================================
+        // 1. CONSTANTS & SATELLITE CATALOG
+        // ==========================================
+        const EARTH_RADIUS_KM = 6371;
+        const EARTH_RADIUS = 5.0; // Three.js scene units
+        const BKK_LAT = 13.7563;
+        const BKK_LON = 100.5018;
+
+        const CATEGORY_META = {
+            station: { label: 'สถานีอวกาศ', color: '#38bdf8', hex: 0x38bdf8 },
+            thai:    { label: 'ดาวเทียมไทย', color: '#fbbf24', hex: 0xfbbf24 },
+            science: { label: 'วิจัย/อากาศ', color: '#f472b6', hex: 0xf472b6 },
+            comms:   { label: 'Starlink',    color: '#a78bfa', hex: 0xa78bfa },
+            nav:     { label: 'นำทาง GPS',   color: '#34d399', hex: 0x34d399 }
+        };
+
+        const SATELLITES = [
+            {
+                id: 'iss', name: 'ISS (สถานีอวกาศนานาชาติ)', norad: '25544', category: 'station',
+                altKm: 418, incDeg: 51.64, periodMin: 92.9, raanDeg: 45, phaseDeg: 110,
+                desc: 'ห้องปฏิบัติการวิจัยในวงโคจรระดับต่ำ (LEO) ที่มีความร่วมมือจากนานาชาติและมีมนุษย์อาศัยอยู่ต่อเนื่อง'
+            },
+            {
+                id: 'tiangong', name: 'Tiangong (เทียนกง)', norad: '48274', category: 'station',
+                altKm: 390, incDeg: 41.47, periodMin: 92.3, raanDeg: 190, phaseDeg: 255,
+                desc: 'สถานีอวกาศโมดูลาร์ของประเทศจีนในวงโคจรระดับต่ำ สำหรับการทดลองทางวิทยาศาสตร์และดาราศาสตร์'
+            },
+            {
+                id: 'theos2', name: 'THEOS-2 (ไทยโชต-2)', norad: '58017', category: 'thai',
+                altKm: 621, incDeg: 97.86, periodMin: 97.1, raanDeg: 102, phaseDeg: 35,
+                desc: 'ดาวเทียมสำรวจโลกความละเอียดสูงของไทย (GISTDA) ถ่ายภาพรายละเอียด 50 ซม. เพื่อการจัดการทรัพยากรและภัยพิบัติ'
+            },
+            {
+                id: 'thaicom8', name: 'Thaicom 8 (ไทยคม 8)', norad: '41552', category: 'thai',
+                altKm: 35786, incDeg: 0.05, periodMin: 1436.1, raanDeg: 0, phaseDeg: 78.5, geoLon: 78.5,
+                desc: 'ดาวเทียมสื่อสารค้างฟ้า (GEO) ของประเทศไทย ตำแหน่ง 78.5°E ให้บริการบรอดแคสต์และโทรคมนาคม'
+            },
+            {
+                id: 'hubble', name: 'Hubble Space Telescope', norad: '20580', category: 'science',
+                altKm: 535, incDeg: 28.47, periodMin: 95.4, raanDeg: 255, phaseDeg: 75,
+                desc: 'กล้องโทรทรรศน์อวกาศฮับเบิล ถ่ายภาพห้วงอวกาศลึกความละเอียดสูงในย่านแสงที่ตามองเห็นและอัลตราไวโอเลต'
+            },
+            {
+                id: 'noaa20', name: 'NOAA-20', norad: '43013', category: 'science',
+                altKm: 824, incDeg: 98.7, periodMin: 101.4, raanDeg: 315, phaseDeg: 170,
+                desc: 'ดาวเทียมอุตุนิยมวิทยาวงโคจรขั้วโลก สำหรับพยากรณ์อากาศและเฝ้าระวังภัยพิบัติทั่วโลก'
+            },
+            {
+                id: 'starlink-1007', name: 'Starlink-1007', norad: '44713', category: 'comms',
+                altKm: 550, incDeg: 53.05, periodMin: 95.6, raanDeg: 72, phaseDeg: 10,
+                desc: 'ดาวเทียมอินเทอร์เน็ตความเร็วสูงวงโคจรต่ำ (LEO) ในขบวน Starlink Train'
+            },
+            {
+                id: 'starlink-1008', name: 'Starlink-1008', norad: '44714', category: 'comms',
+                altKm: 550, incDeg: 53.05, periodMin: 95.6, raanDeg: 72, phaseDeg: 20,
+                desc: 'ดาวเทียมสื่อสารความเร็วสูงในเครือข่าย SpaceX Starlink'
+            },
+            {
+                id: 'starlink-1009', name: 'Starlink-1009', norad: '44715', category: 'comms',
+                altKm: 550, incDeg: 53.05, periodMin: 95.6, raanDeg: 72, phaseDeg: 30,
+                desc: 'ดาวเทียมสื่อสารความเร็วสูงในเครือข่าย SpaceX Starlink'
+            },
+            {
+                id: 'gps-iif-1', name: 'GPS IIF-1 (PRN 25)', norad: '36585', category: 'nav',
+                altKm: 20200, incDeg: 55.0, periodMin: 717.9, raanDeg: 20, phaseDeg: 40,
+                desc: 'ดาวเทียมระบุตำแหน่งบนพื้นโลก (MEO) ในกลุ่มดาวเทียม GPS ของสหรัฐอเมริกา'
+            },
+            {
+                id: 'gps-iif-2', name: 'GPS IIF-2 (PRN 01)', norad: '37753', category: 'nav',
+                altKm: 20200, incDeg: 55.1, periodMin: 717.9, raanDeg: 140, phaseDeg: 165,
+                desc: 'ดาวเทียมนำทางในกลุ่มดาวเทียม GPS สำหรับบริการพิกัดความแม่นยำสูง'
+            }
+        ];
+
+        function getVisualRadius(altKm) {
+            if (altKm < 2500)  return EARTH_RADIUS + 0.34 + (altKm / 2000) * 0.72;
+            if (altKm < 25000) return EARTH_RADIUS + 2.3 + ((altKm - 2000) / 23000) * 2.0;
+            return EARTH_RADIUS + 5.6;
+        }
+
+        function latLonToVec3(latDeg, lonDeg, radius) {
+            const phi = (90 - latDeg) * (Math.PI / 180);
+            const theta = (lonDeg + 180) * (Math.PI / 180);
+            return new THREE.Vector3(
+                -radius * Math.sin(phi) * Math.cos(theta),
+                 radius * Math.cos(phi),
+                 radius * Math.sin(phi) * Math.sin(theta)
+            );
+        }
+
+        function haversineKm(lat1, lon1, lat2, lon2) {
+            const dLat = (lat2 - lat1) * Math.PI / 180;
+            const dLon = (lon2 - lon1) * Math.PI / 180;
+            const a = Math.sin(dLat / 2) ** 2 +
+                      Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) *
+                      Math.sin(dLon / 2) ** 2;
+            return EARTH_RADIUS_KM * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+        }
+
+        function getOrbitalVelocityKmh(altKm) {
+            const GM = 398600.4418;
+            return Math.sqrt(GM / (EARTH_RADIUS_KM + altKm)) * 3600;
+        }
+
+        // Procedural fallback Earth texture ONLY if network/CDN is offline
+        function createFallbackEarthTexture() {
+            const c = document.createElement('canvas');
+            c.width = 1024; c.height = 512;
+            const ctx = c.getContext('2d');
+            ctx.fillStyle = '#08203e';
+            ctx.fillRect(0, 0, c.width, c.height);
+            ctx.strokeStyle = 'rgba(56,189,248,0.18)';
+            for (let i = 0; i <= 12; i++) {
+                ctx.beginPath(); ctx.moveTo((c.width / 12) * i, 0); ctx.lineTo((c.width / 12) * i, c.height); ctx.stroke();
+            }
+            for (let j = 0; j <= 6; j++) {
+                ctx.beginPath(); ctx.moveTo(0, (c.height / 6) * j); ctx.lineTo(c.width, (c.height / 6) * j); ctx.stroke();
+            }
+            return new THREE.CanvasTexture(c);
+        }
+
+        // ==========================================
+        // 2. THREE.JS SCENE & REALISTIC EARTH
+        // ==========================================
+        const container = document.getElementById('canvas-container');
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x000000); // Pure pitch-black deep space
+
+        const camera = new THREE.PerspectiveCamera(42, window.innerWidth / window.innerHeight, 0.1, 1200);
+        const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+        renderer.toneMapping = THREE.ACESFilmicToneMapping;
+        renderer.toneMappingExposure = 1.08;
+        container.appendChild(renderer.domElement);
+
+        // Full free 360-degree TrackballControls (หมุนได้ทุกแกน ทุกมิติ ไม่มีล็อคขั้วโลก)
+        const controls = new THREE.TrackballControls(camera, renderer.domElement);
+        controls.rotateSpeed = 2.6;
+        controls.zoomSpeed = 1.25;
+        controls.panSpeed = 0.8;
+        controls.noZoom = false;
+        controls.noPan = false;
+        controls.staticMoving = false;
+        controls.dynamicDampingFactor = 0.14;
+        controls.minDistance = 5.85;
+        controls.maxDistance = 110; // ขยายระยะซูมให้เห็นถึงวงโคจรดวงจันทร์
+
+        // Crisp pitch-black starfield
+        const starCount = 4500;
+        const starPos = new Float32Array(starCount * 3);
+        const starColors = new Float32Array(starCount * 3);
+        for (let i = 0; i < starCount; i++) {
+            const r = 120 + Math.random() * 180;
+            const theta = Math.random() * Math.PI * 2;
+            const phi = Math.acos(2 * Math.random() - 1);
+            starPos[i * 3]     = r * Math.sin(phi) * Math.cos(theta);
+            starPos[i * 3 + 1] = r * Math.cos(phi);
+            starPos[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
+
+            const tint = 0.8 + Math.random() * 0.2;
+            starColors[i * 3]     = tint;
+            starColors[i * 3 + 1] = tint;
+            starColors[i * 3 + 2] = Math.min(1, tint + Math.random() * 0.08);
+        }
+        const starGeo = new THREE.BufferGeometry();
+        starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
+        starGeo.setAttribute('color', new THREE.BufferAttribute(starColors, 3));
+        const starField = new THREE.Points(starGeo, new THREE.PointsMaterial({
+            size: 0.28,
+            vertexColors: true,
+            transparent: true,
+            opacity: 0.25, // Dimmed for clean monochrome space look
+            sizeAttenuation: true
+        }));
+        scene.add(starField);
+
+        // Lighting (Realistic Solar Terminator)
+        const ambientLight = new THREE.AmbientLight(0x1f2937, 0.42);
+        scene.add(ambientLight);
+
+        const sunLight = new THREE.DirectionalLight(0xfffaf0, 1.95);
+        scene.add(sunLight);
+
+        // Earth Group (rotates with UTC Earth rotation)
+        const earthGroup = new THREE.Group();
+        scene.add(earthGroup);
+
+        // Load high-resolution real satellite textures from reliable public CDNs
+        const texLoader = new THREE.TextureLoader();
+        texLoader.setCrossOrigin('anonymous');
+
+        const TEX_URLS = {
+            day:    'https://unpkg.com/three-globe@2.31.1/example/img/earth-blue-marble.jpg',
+            bump:   'https://unpkg.com/three-globe@2.31.1/example/img/earth-topology.png',
+            water:  'https://unpkg.com/three-globe@2.31.1/example/img/earth-water.png',
+            night:  'https://unpkg.com/three-globe@2.31.1/example/img/earth-night.jpg',
+            clouds: 'https://raw.githubusercontent.com/mrdoob/three.js/dev/examples/textures/planets/earth_clouds_1024.png'
+        };
+
+        const earthMat = new THREE.MeshPhongMaterial({
+            map: createFallbackEarthTexture(),
+            specular: new THREE.Color(0x2a4d69),
+            shininess: 22,
+            bumpScale: 0.08
+        });
+
+        // High-Contrast Minimalist Monochrome Material (ตามแบบลูกโลกดำ-เทาเงินในวิดีโอ)
+        const minimalEarthMat = new THREE.MeshBasicMaterial({
+            color: 0xffffff
+        });
+
+        let isMinimalStyle = true; // เริ่มต้นด้วยสไตล์มินิมอล ขาว-ดำ-เทา คมชัด
+
+        // แปลงแผนที่จริงให้เป็น High-Contrast Monochrome (มหาสมุทรสีเทาเข้ม/ดำ, ทวีปสีเทาเงินคมชัด)
+        function buildMinimalMonochromeTexture(waterImg) {
+            const c = document.createElement('canvas');
+            c.width = 2048;
+            c.height = 1024;
+            const ctx = c.getContext('2d');
+            ctx.drawImage(waterImg, 0, 0, c.width, c.height);
+            const imgData = ctx.getImageData(0, 0, c.width, c.height);
+            const d = imgData.data;
+            for (let i = 0; i < d.length; i += 4) {
+                // earth-water.png: น้ำมีค่าความสว่างสูง, แผ่นดินมีค่าต่ำ
+                const lum = d[i];
+                if (lum > 110) {
+                    // มหาสมุทร: สีเทาเข้มเกือบดำ (#111315)
+                    d[i] = 17; d[i+1] = 19; d[i+2] = 21;
+                } else {
+                    // ทวีป/แผ่นดิน: สีเทาเงินสว่างคมชัด (#c8cdd2)
+                    d[i] = 200; d[i+1] = 205; d[i+2] = 210;
+                }
+                d[i+3] = 255;
+            }
+            ctx.putImageData(imgData, 0, 0);
+            const tex = new THREE.CanvasTexture(c);
+            tex.anisotropy = 8;
+            return tex;
+        }
+
+        texLoader.load(TEX_URLS.day, (tex) => {
+            tex.anisotropy = 8;
+            earthMat.map = tex;
+            earthMat.needsUpdate = true;
+        });
+        texLoader.load(TEX_URLS.bump, (tex) => {
+            earthMat.bumpMap = tex;
+            earthMat.needsUpdate = true;
+        });
+        texLoader.load(TEX_URLS.water, (tex) => {
+            earthMat.specularMap = tex;
+            earthMat.needsUpdate = true;
+            // สร้างแผนที่สไตล์ Minimalist จากแผนที่จริงทันทีที่โหลดเสร็จ
+            minimalEarthMat.map = buildMinimalMonochromeTexture(tex.image);
+            minimalEarthMat.needsUpdate = true;
+        });
+
+        const earthMesh = new THREE.Mesh(new THREE.SphereGeometry(EARTH_RADIUS, 72, 72), isMinimalStyle ? minimalEarthMat : earthMat);
+        earthGroup.add(earthMesh);
+
+        // City Lights Night Layer (blended smoothly using AdditiveBlending only on dark hemisphere)
+        const nightUniforms = {
+            tNight: { value: null },
+            sunDir: { value: new THREE.Vector3(1, 0, 0) },
+            opacity: { value: 0.85 }
+        };
+        const nightMat = new THREE.ShaderMaterial({
+            uniforms: nightUniforms,
+            vertexShader: `
+                varying vec2 vUv;
+                varying vec3 vWorldNormal;
+                void main() {
+                    vUv = uv;
+                    vWorldNormal = normalize(mat3(modelMatrix) * normal);
+                    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+                }
+            `,
+            fragmentShader: `
+                uniform sampler2D tNight;
+                uniform vec3 sunDir;
+                uniform float opacity;
+                varying vec2 vUv;
+                varying vec3 vWorldNormal;
+                void main() {
+                    float lightAmount = dot(normalize(vWorldNormal), normalize(sunDir));
+                    float nightMask = smoothstep(0.12, -0.25, lightAmount);
+                    vec3 lights = texture2D(tNight, vUv).rgb * vec3(1.1, 0.88, 0.62);
+                    gl_FragColor = vec4(lights * nightMask * opacity, nightMask);
+                }
+            `,
+            blending: THREE.AdditiveBlending,
+            transparent: true,
+            depthWrite: false
+        });
+        const nightMesh = new THREE.Mesh(new THREE.SphereGeometry(EARTH_RADIUS * 1.002, 72, 72), nightMat);
+        nightMesh.visible = !isMinimalStyle;
+        earthGroup.add(nightMesh);
+
+        texLoader.load(TEX_URLS.night, (tex) => {
+            tex.anisotropy = 4;
+            nightUniforms.tNight.value = tex;
+        });
+
+        // Rotating Cloud Layer
+        const cloudMat = new THREE.MeshPhongMaterial({
+            transparent: true,
+            opacity: 0.38,
+            depthWrite: false,
+            side: THREE.FrontSide
+        });
+        const cloudMesh = new THREE.Mesh(new THREE.SphereGeometry(EARTH_RADIUS * 1.012, 64, 64), cloudMat);
+        cloudMesh.visible = !isMinimalStyle;
+        earthGroup.add(cloudMesh);
+
+        texLoader.load(TEX_URLS.clouds, (tex) => {
+            tex.anisotropy = 4;
+            cloudMat.map = tex;
+            cloudMat.needsUpdate = true;
+        });
+
+        // Subtle Atmospheric Fresnel Horizon Glow (pale blue)
+        const atmosMat = new THREE.ShaderMaterial({
+            vertexShader: `
+                varying vec3 vNormal;
+                void main() {
+                    vNormal = normalize(normalMatrix * normal);
+                    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+                }
+            `,
+            fragmentShader: `
+                varying vec3 vNormal;
+                void main() {
+                    float intensity = pow(0.66 - dot(vNormal, vec3(0.0, 0.0, 1.0)), 3.6);
+                    gl_FragColor = vec4(0.32, 0.68, 1.0, 1.0) * intensity * 0.92;
+                }
+            `,
+            blending: THREE.AdditiveBlending,
+            side: THREE.BackSide,
+            transparent: true,
+            depthWrite: false
+        });
+        const atmosMesh = new THREE.Mesh(new THREE.SphereGeometry(EARTH_RADIUS * 1.045, 64, 64), atmosMat);
+        atmosMesh.visible = !isMinimalStyle;
+        scene.add(atmosMesh);
+
+        // Bangkok Ground Station Marker
+        const bkkMarker = new THREE.Group();
+        bkkMarker.position.copy(latLonToVec3(BKK_LAT, BKK_LON, EARTH_RADIUS + 0.025));
+        bkkMarker.lookAt(0, 0, 0);
+        bkkMarker.add(new THREE.Mesh(
+            new THREE.SphereGeometry(0.055, 16, 16),
+            new THREE.MeshBasicMaterial({ color: 0xfbbf24 })
+        ));
+        const bkkRing = new THREE.Mesh(
+            new THREE.RingGeometry(0.095, 0.135, 32),
+            new THREE.MeshBasicMaterial({ color: 0xfbbf24, side: THREE.DoubleSide, transparent: true, opacity: 0.9 })
+        );
+        bkkMarker.add(bkkRing);
+        earthGroup.add(bkkMarker);
+
+        // ==========================================
+        // 2.5 THE MOON (3D MODEL & ORBIT)
+        // ==========================================
+        const MOON_RADIUS = 1.36; // อัตราส่วนสมจริงใกล้เคียงโลก (~27%)
+        const MOON_ORBIT_RADIUS = 38.0; // ระยะห่างจำลองในฉาก 3D ให้เห็นได้ง่าย
+        const MOON_PERIOD_SEC = 27.321661 * 86400; // คาบการโคจรรอบโลก 27.32 วัน
+
+        const moonTexUrl = 'https://raw.githubusercontent.com/mrdoob/three.js/dev/examples/textures/planets/moon_1024.jpg';
+        const moonMatRealistic = new THREE.MeshPhongMaterial({
+            color: 0xd9d9d9,
+            shininess: 2
+        });
+        const moonMatMinimal = new THREE.MeshBasicMaterial({
+            color: 0xb8bec5
+        });
+
+        const moonGroup = new THREE.Group();
+        scene.add(moonGroup);
+
+        const moonMesh = new THREE.Mesh(
+            new THREE.SphereGeometry(MOON_RADIUS, 48, 48),
+            isMinimalStyle ? moonMatMinimal : moonMatRealistic
+        );
+        moonGroup.add(moonMesh);
+
+        texLoader.load(moonTexUrl, (tex) => {
+            moonMatRealistic.map = tex;
+            moonMatRealistic.needsUpdate = true;
+            moonMatMinimal.map = tex;
+            moonMatMinimal.needsUpdate = true;
+        });
+
+        // จุดสำคัญบนพื้นผิวดวงจันทร์ (Lunar Landmarks)
+        const LUNAR_LANDMARKS = [
+            { name: 'Apollo 11 (Sea of Tranquility)', lat: 0.67, lon: 23.47, color: 0xfbbf24 },
+            { name: 'Tycho Crater', lat: -43.31, lon: -11.36, color: 0x38bdf8 },
+            { name: 'Shackleton Crater (South Pole)', lat: -89.67, lon: 0.0, color: 0x34d399 },
+            { name: 'Mare Imbrium', lat: 32.8, lon: -15.6, color: 0xa78bfa }
+        ];
+        LUNAR_LANDMARKS.forEach(lm => {
+            const p = latLonToVec3(lm.lat, lm.lon, MOON_RADIUS + 0.02);
+            const pin = new THREE.Mesh(
+                new THREE.SphereGeometry(0.04, 12, 12),
+                new THREE.MeshBasicMaterial({ color: lm.color })
+            );
+            pin.position.copy(p);
+            moonMesh.add(pin);
+        });
+
+        // ยาน/ดาวเทียมที่โคจรรอบดวงจันทร์ (Lunar Orbiters)
+        const LUNAR_ORBITERS = [
+            { name: 'LRO (NASA)', alt: 0.36, incDeg: 90, periodSec: 6800, phase: 0.2, color: 0x38bdf8 },
+            { name: 'Lunar Gateway (Artemis)', alt: 0.68, incDeg: 78, periodSec: 18500, phase: 2.1, color: 0xfbbf24 },
+            { name: 'Chandrayaan-2 Orbiter', alt: 0.45, incDeg: 85, periodSec: 7400, phase: 4.3, color: 0xf472b6 }
+        ];
+        const lunarOrbiterMeshes = [];
+        LUNAR_ORBITERS.forEach(orb => {
+            const r = MOON_RADIUS + orb.alt;
+            const inc = orb.incDeg * (Math.PI / 180);
+            const pts = [];
+            for (let i = 0; i <= 96; i++) {
+                const a = (i / 96) * Math.PI * 2;
+                pts.push(new THREE.Vector3(r * Math.cos(a), -r * Math.sin(a) * Math.sin(inc), r * Math.sin(a) * Math.cos(inc)));
+            }
+            const line = new THREE.Line(
+                new THREE.BufferGeometry().setFromPoints(pts),
+                new THREE.LineBasicMaterial({ color: orb.color, transparent: true, opacity: 0.48 })
+            );
+            moonGroup.add(line);
+
+            const dot = new THREE.Mesh(
+                new THREE.SphereGeometry(0.055, 12, 12),
+                new THREE.MeshBasicMaterial({ color: orb.color })
+            );
+            moonGroup.add(dot);
+            lunarOrbiterMeshes.push({ orb, mesh: dot, r, inc });
+        });
+
+        // วัตถุเสริมรอบโลก: ขยะอวกาศ (LEO Space Debris Belt) และกล้องโทรทรรศน์ JWST (จุด L2)
+        const debrisCount = 180;
+        const debrisPos = new Float32Array(debrisCount * 3);
+        for (let i = 0; i < debrisCount; i++) {
+            const r = EARTH_RADIUS + 0.42 + Math.random() * 0.95;
+            const theta = Math.random() * Math.PI * 2;
+            const phi = Math.acos(2 * Math.random() - 1);
+            debrisPos[i * 3]     = r * Math.sin(phi) * Math.cos(theta);
+            debrisPos[i * 3 + 1] = r * Math.cos(phi);
+            debrisPos[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
+        }
+        const debrisGeo = new THREE.BufferGeometry();
+        debrisGeo.setAttribute('position', new THREE.BufferAttribute(debrisPos, 3));
+        const debrisPoints = new THREE.Points(debrisGeo, new THREE.PointsMaterial({
+            color: 0x94a3b8, size: 0.06, transparent: true, opacity: 0.55
+        }));
+        scene.add(debrisPoints);
+
+        // เส้นวงโคจรดวงจันทร์เอียง ~5.14°
+        const moonOrbitPts = [];
+        const moonInc = 5.14 * (Math.PI / 180);
+        for (let i = 0; i <= 180; i++) {
+            const a = (i / 180) * Math.PI * 2;
+            const x = MOON_ORBIT_RADIUS * Math.cos(a);
+            const z = MOON_ORBIT_RADIUS * Math.sin(a);
+            moonOrbitPts.push(new THREE.Vector3(x, -z * Math.sin(moonInc), z * Math.cos(moonInc)));
+        }
+        const moonOrbitLine = new THREE.Line(
+            new THREE.BufferGeometry().setFromPoints(moonOrbitPts),
+            new THREE.LineBasicMaterial({ color: 0x64748b, transparent: true, opacity: 0.28 })
+        );
+        scene.add(moonOrbitLine);
+
+        function updateMoonPosition(unixSec) {
+            const angle = (unixSec / MOON_PERIOD_SEC) * Math.PI * 2 + 1.1; // มุมเริ่มต้น
+            const x = MOON_ORBIT_RADIUS * Math.cos(angle);
+            const z = MOON_ORBIT_RADIUS * Math.sin(angle);
+            moonGroup.position.set(x, -z * Math.sin(moonInc), z * Math.cos(moonInc));
+            // ดวงจันทร์หันหน้าเดียวเข้าหาโลกเสมอ (Tidal Locking)
+            moonMesh.lookAt(0, 0, 0);
+
+            // อัปเดตตำแหน่งดาวเทียมที่โคจรรอบดวงจันทร์
+            lunarOrbiterMeshes.forEach(({ orb, mesh, r, inc }) => {
+                const a = orb.phase + (unixSec / orb.periodSec) * Math.PI * 2;
+                mesh.position.set(r * Math.cos(a), -r * Math.sin(a) * Math.sin(inc), r * Math.sin(a) * Math.cos(inc));
+            });
+
+            // หมุนกลุ่มขยะอวกาศรอบโลกช้าๆ
+            debrisPoints.rotation.y += 0.0004;
+        }
+
+        // ==========================================
+        // 3. SATELLITE OBJECTS, ORBITS & FOOTPRINT
+        // ==========================================
+        const satMeshes = new Map();
+        const satOrbits = new Map();
+        const footprintMesh = new THREE.Mesh(
+            new THREE.RingGeometry(0.92, 1.0, 64),
+            new THREE.MeshBasicMaterial({ color: 0x38bdf8, side: THREE.DoubleSide, transparent: true, opacity: 0.6, depthWrite: false })
+        );
+        scene.add(footprintMesh);
+
+        const nadirLine = new THREE.Line(
+            new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]),
+            new THREE.LineDashedMaterial({ color: 0x38bdf8, dashSize: 0.09, gapSize: 0.07, transparent: true, opacity: 0.7 })
+        );
+        scene.add(nadirLine);
+
+        function computeOrbitalPosition3D(sat, nuRad, radius) {
+            const inc = sat.incDeg * (Math.PI / 180);
+            const raan = sat.raanDeg * (Math.PI / 180);
+            const xOrb = radius * Math.cos(nuRad);
+            const zOrb = radius * Math.sin(nuRad);
+            const yInc = -zOrb * Math.sin(inc);
+            const zInc =  zOrb * Math.cos(inc);
+            return new THREE.Vector3(
+                 xOrb * Math.cos(raan) + zInc * Math.sin(raan),
+                 yInc,
+                -xOrb * Math.sin(raan) + zInc * Math.cos(raan)
+            );
+        }
+
+        function createGlowSprite(colorStr) {
+            const c = document.createElement('canvas');
+            c.width = 64; c.height = 64;
+            const ctx = c.getContext('2d');
+            const g = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
+            g.addColorStop(0, '#ffffff');
+            g.addColorStop(0.25, colorStr);
+            g.addColorStop(1, 'rgba(0,0,0,0)');
+            ctx.fillStyle = g;
+            ctx.fillRect(0, 0, 64, 64);
+            const mat = new THREE.SpriteMaterial({
+                map: new THREE.CanvasTexture(c),
+                transparent: true,
+                blending: THREE.AdditiveBlending,
+                depthWrite: false,
+                opacity: 0.85
+            });
+            const sprite = new THREE.Sprite(mat);
+            sprite.scale.set(0.32, 0.32, 1);
+            return sprite;
+        }
+
+        // Shared realistic materials for 3D satellites with Solar Grid Texture
+        function createSolarGridTexture(baseHex, lineHex) {
+            const c = document.createElement('canvas');
+            c.width = 128; c.height = 128;
+            const ctx = c.getContext('2d');
+            ctx.fillStyle = baseHex;
+            ctx.fillRect(0, 0, 128, 128);
+            ctx.strokeStyle = lineHex;
+            ctx.lineWidth = 2;
+            for (let i = 0; i <= 128; i += 16) {
+                ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i, 128); ctx.stroke();
+                ctx.beginPath(); ctx.moveTo(0, i); ctx.lineTo(128, i); ctx.stroke();
+            }
+            const t = new THREE.CanvasTexture(c);
+            t.wrapS = t.wrapT = THREE.RepeatWrapping;
+            t.repeat.set(2, 4);
+            return t;
+        }
+        const satMatWhite = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.42, roughness: 0.38 });
+        const satMatGold = new THREE.MeshStandardMaterial({ color: 0xd97706, metalness: 0.88, roughness: 0.22 });
+        const satMatDarkMetal = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.8, roughness: 0.35 });
+        const satMatSolarBlue = new THREE.MeshStandardMaterial({
+            map: createSolarGridTexture('#1e3a8a', '#60a5fa'),
+            metalness: 0.65, roughness: 0.2, emissive: 0x0f172a, emissiveIntensity: 0.45
+        });
+        const satMatSolarGold = new THREE.MeshStandardMaterial({
+            map: createSolarGridTexture('#92400e', '#fbbf24'),
+            metalness: 0.72, roughness: 0.22, emissive: 0x451a03, emissiveIntensity: 0.35
+        });
+
+        function buildRealisticSatelliteModel(sat) {
+            const model = new THREE.Group();
+
+            if (sat.id === 'iss') {
+                // Main integrated truss
+                const truss = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.016, 0.016), satMatDarkMetal);
+                model.add(truss);
+                // Pressurized modules along Z axis
+                const mainMod = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.22, 12), satMatWhite);
+                mainMod.rotation.x = Math.PI / 2;
+                model.add(mainMod);
+                const labL = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.09, 10), satMatWhite);
+                labL.rotation.z = Math.PI / 2;
+                labL.position.set(-0.045, 0, -0.04);
+                model.add(labL);
+                const labR = labL.clone();
+                labR.position.x = 0.045;
+                model.add(labR);
+                // 4 pairs of golden/copper solar array wings
+                const xOffsets = [-0.19, -0.135, 0.135, 0.19];
+                xOffsets.forEach(x => {
+                    const topWing = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.004, 0.15), satMatSolarGold);
+                    topWing.position.set(x, 0, 0.09);
+                    const botWing = topWing.clone();
+                    botWing.position.z = -0.09;
+                    model.add(topWing, botWing);
+                });
+                // Thermal radiator panels
+                const rad1 = new THREE.Mesh(new THREE.BoxGeometry(0.025, 0.003, 0.08), satMatWhite);
+                rad1.position.set(-0.06, 0.025, -0.055);
+                const rad2 = rad1.clone();
+                rad2.position.x = 0.06;
+                model.add(rad1, rad2);
+                model.scale.setScalar(1.35);
+            } else if (sat.id === 'tiangong') {
+                // T-shaped core module + lab modules
+                const core = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.18, 12), satMatWhite);
+                core.rotation.x = Math.PI / 2;
+                model.add(core);
+                const labs = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.24, 12), satMatWhite);
+                labs.rotation.z = Math.PI / 2;
+                labs.position.z = 0.02;
+                model.add(labs);
+                // Solar wings
+                [-0.145, 0.145].forEach(x => {
+                    const wing = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.004, 0.17), satMatSolarBlue);
+                    wing.position.set(x, 0, 0.02);
+                    model.add(wing);
+                });
+                model.scale.setScalar(1.25);
+            } else if (sat.id === 'thaicom8') {
+                // GEO Comms Bus + Twin Dishes + Long Solar Wings
+                const bus = new THREE.Mesh(new THREE.BoxGeometry(0.065, 0.075, 0.065), satMatGold);
+                model.add(bus);
+                [-0.042, 0.042].forEach(z => {
+                    const dish = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.008, 0.012, 16), satMatWhite);
+                    dish.rotation.x = Math.PI / 2;
+                    dish.position.set(0, 0.01, z);
+                    model.add(dish);
+                });
+                const wingL = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.004, 0.048), satMatSolarBlue);
+                wingL.position.x = -0.14;
+                const wingR = wingL.clone();
+                wingR.position.x = 0.14;
+                model.add(wingL, wingR);
+                model.scale.setScalar(1.55);
+            } else if (sat.id === 'hubble') {
+                // Telescope cylindrical tube + Aperture door + Twin Solar Arrays
+                const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.032, 0.15, 16), satMatWhite);
+                tube.rotation.x = Math.PI / 2;
+                model.add(tube);
+                const door = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.004, 0.04), satMatDarkMetal);
+                door.position.set(0, 0.03, 0.08);
+                door.rotation.x = -0.5;
+                model.add(door);
+                [-0.1, 0.1].forEach(x => {
+                    const wing = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.004, 0.036), satMatSolarBlue);
+                    wing.position.set(x, 0, 0);
+                    model.add(wing);
+                });
+                model.scale.setScalar(1.2);
+            } else if (sat.category === 'comms') {
+                // Starlink flat-panel chassis + single tall solar array
+                const chassis = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.012, 0.045), satMatDarkMetal);
+                model.add(chassis);
+                const panel = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.004, 0.14), satMatSolarBlue);
+                panel.position.set(0, 0.06, -0.06);
+                panel.rotation.x = Math.PI / 2.6;
+                model.add(panel);
+            } else {
+                // THEOS-2, NOAA-20, GPS (Gold MLI bus + optics/antenna + dual wings)
+                const bus = new THREE.Mesh(new THREE.BoxGeometry(0.052, 0.052, 0.07), sat.category === 'thai' ? satMatGold : satMatWhite);
+                model.add(bus);
+                const optics = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.03, 12), satMatDarkMetal);
+                optics.position.set(0, 0, 0.045);
+                optics.rotation.x = Math.PI / 2;
+                model.add(optics);
+                [-0.11, 0.11].forEach(x => {
+                    const wing = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.004, 0.042), satMatSolarBlue);
+                    wing.position.set(x, 0, 0);
+                    model.add(wing);
+                });
+                model.scale.setScalar(sat.category === 'thai' ? 1.35 : 1.15);
+            }
+            return model;
+        }
+
+        SATELLITES.forEach(sat => {
+            const meta = CATEGORY_META[sat.category];
+            const group = new THREE.Group();
+
+            group.add(buildRealisticSatelliteModel(sat));
+            group.add(createGlowSprite(meta.color));
+            group.userData = { id: sat.id };
+            scene.add(group);
+            satMeshes.set(sat.id, group);
+
+            // Orbit Ring
+            const r = getVisualRadius(sat.altKm);
+            const pts = [];
+            for (let i = 0; i <= 144; i++) {
+                pts.push(computeOrbitalPosition3D(sat, (i / 144) * Math.PI * 2, r));
+            }
+            const orbitLine = new THREE.Line(
+                new THREE.BufferGeometry().setFromPoints(pts),
+                new THREE.LineBasicMaterial({
+                    color: isMinimalStyle ? (sat.id === 'iss' ? 0xffffff : 0x555555) : meta.hex,
+                    transparent: true,
+                    opacity: sat.id === 'iss' ? 0.72 : (isMinimalStyle ? 0.22 : 0.16)
+                })
+            );
+            scene.add(orbitLine);
+            satOrbits.set(sat.id, orbitLine);
+        });
+
+        // Compute UTC-based Earth rotation & Sun direction vector (real solar terminator)
+        function updateSunAndEarthRotation(unixSec) {
+            const d = new Date(unixSec * 1000);
+            const utcHours = d.getUTCHours() + d.getUTCMinutes() / 60 + d.getUTCSeconds() / 3600;
+            // Solar sub-point longitude (Sun is at noon 12:00 UTC over 0° longitude)
+            const subSolarLon = (12 - utcHours) * 15;
+            // Declination approximation based on day of year
+            const start = new Date(Date.UTC(d.getUTCFullYear(), 0, 0));
+            const dayOfYear = Math.floor((d - start) / 86400000);
+            const subSolarLat = -23.44 * Math.cos((2 * Math.PI / 365) * (dayOfYear + 10));
+
+            const sunPos = latLonToVec3(subSolarLat, subSolarLon, 60);
+            sunLight.position.copy(sunPos);
+            nightUniforms.sunDir.value.copy(sunPos).normalize();
+        }
+
+        // Convert sat ECI position to Lat/Lon
+        function getSatLatLon(sat, unixSec) {
+            if (sat.liveLat !== undefined && sat.liveLon !== undefined && simSpeed === 1) {
+                return { lat: sat.liveLat, lon: sat.liveLon };
+            }
+            if (sat.geoLon !== undefined) {
+                return { lat: sat.incDeg * Math.sin(unixSec * 0.0001), lon: sat.geoLon };
+            }
+            const periodSec = sat.periodMin * 60;
+            const nu = (sat.phaseDeg * Math.PI / 180) + (unixSec / periodSec) * Math.PI * 2;
+            const pos = computeOrbitalPosition3D(sat, nu, 1);
+
+            const lat = Math.asin(Math.max(-1, Math.min(1, pos.y))) * (180 / Math.PI);
+            let lon = Math.atan2(pos.z, -pos.x) * (180 / Math.PI) - 180;
+            while (lon < -180) lon += 360;
+            while (lon > 180) lon -= 360;
+            return { lat, lon };
+        }
+
+        // Live ISS API Sync (with graceful automatic fallback)
+        async function fetchLiveISS() {
+            const iss = SATELLITES.find(s => s.id === 'iss');
+            if (!iss) return;
+            try {
+                const res = await fetch('https://api.wheretheiss.at/v1/satellites/25544', { cache: 'no-store' });
+                if (!res.ok) throw new Error('HTTP ' + res.status);
+                const data = await res.json();
+                iss.liveLat = data.latitude;
+                iss.liveLon = data.longitude;
+                iss.altKm = Math.round(data.altitude);
+                iss.liveVelKmh = Math.round(data.velocity);
+                iss.isLive = true;
+
+                const badge = document.getElementById('data-source-badge');
+                badge.textContent = 'API LIVE';
+                badge.className = 'text-[9px] font-mono font-medium px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30';
+                document.getElementById('live-dot').className = 'absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-400 border-2 border-black animate-pulse';
+            } catch (err) {
+                iss.isLive = false;
+                const badge = document.getElementById('data-source-badge');
+                badge.textContent = 'SIM';
+                badge.className = 'text-[9px] font-mono font-medium px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-500/30';
+            }
+        }
+
+        // ==========================================
+        // 4. STATE, SMOOTH CAMERA TRANSITIONS & UI
+        // ==========================================
+        let simTimeSec = Date.now() / 1000;
+        let simSpeed = 1;
+        let isPlaying = true;
+        let selectedSatId = 'iss';
+        let followMode = false; // Allow free 360° orbit by default unless user clicks Follow
+        let showOrbits = true;
+        let showFootprint = true;
+        let activeCat = 'all';
+        let searchQuery = '';
+
+        // Smooth camera animation target (for Reset View & Focus Thailand)
+        let camTween = null;
+        function updateFollowBtnUI() {
+            const btn = document.getElementById('btn-follow-sat');
+            if (!btn) return;
+            const sat = SATELLITES.find(s => s.id === selectedSatId);
+            const shortName = sat ? sat.name.split(' ')[0] : 'ISS';
+            btn.classList.toggle('active', followMode);
+            btn.innerHTML = `<i class="fa-solid fa-crosshairs ${followMode ? 'text-sky-400' : 'text-slate-400'}"></i><span class="hidden sm:inline">${followMode ? 'กำลังติดตาม' : 'ติดตาม'} ${shortName}</span>`;
+        }
+
+        function animateCameraTo(targetPos, targetLookAt = new THREE.Vector3(0, 0, 0)) {
+            followMode = false;
+            updateFollowBtnUI();
+            camTween = {
+                fromPos: camera.position.clone(),
+                toPos: targetPos.clone(),
+                fromLook: controls.target.clone(),
+                toLook: targetLookAt.clone(),
+                t: 0
+            };
+        }
+
+        // Cancel tween when user drags manually
+        controls.addEventListener('start', () => {
+            camTween = null;
+        });
+
+        function resetViewHome() {
+            const homePos = latLonToVec3(18, 102, 16.5);
+            animateCameraTo(homePos, new THREE.Vector3(0, 0, 0));
+        }
+
+        function focusThailand() {
+            const thPos = latLonToVec3(BKK_LAT, BKK_LON, 10.6);
+            animateCameraTo(thPos, new THREE.Vector3(0, 0, 0));
+        }
+
+        function focusMoon() {
+            const dir = moonGroup.position.clone().normalize();
+            const camPos = moonGroup.position.clone().add(dir.multiplyScalar(5.8));
+            animateCameraTo(camPos, moonGroup.position.clone());
+        }
+
+        // Render Satellite List
+        function renderList() {
+            const listEl = document.getElementById('sat-list');
+            const filtered = SATELLITES.filter(s => {
+                const okCat = activeCat === 'all' || s.category === activeCat;
+                const q = searchQuery.trim().toLowerCase();
+                const okQ = !q || s.name.toLowerCase().includes(q) || s.norad.includes(q);
+                return okCat && okQ;
+            });
+            document.getElementById('sat-count').textContent = filtered.length;
+            listEl.innerHTML = filtered.map(s => {
+                const meta = CATEGORY_META[s.category];
+                const sel = s.id === selectedSatId;
+                return `
+                    <button data-id="${s.id}" class="sat-row w-full text-left px-2.5 py-2 rounded-xl border transition flex items-center justify-between gap-2 ${
+                        sel ? 'bg-sky-500/20 border-sky-400/60' : 'bg-black/35 border-slate-800/80 hover:bg-white/5 hover:border-slate-600'
+                    }">
+                        <div class="flex items-center gap-2 min-w-0">
+                            <span class="w-2 h-2 rounded-full shrink-0" style="background:${meta.color}; box-shadow:0 0 8px ${meta.color}"></span>
+                            <div class="min-w-0">
+                                <div class="text-[11px] font-semibold text-white truncate">${s.name}</div>
+                                <div class="text-[10px] text-slate-400 font-mono">${meta.label} • ${s.altKm.toLocaleString()} km</div>
+                            </div>
+                        </div>
+                        <i class="fa-solid fa-chevron-right text-[9px] ${sel ? 'text-sky-300' : 'text-slate-600'}"></i>
+                    </button>
+                `;
+            }).join('');
+
+            listEl.querySelectorAll('.sat-row').forEach(btn => {
+                btn.addEventListener('click', () => selectSatellite(btn.dataset.id, true));
+            });
+        }
+
+        function selectSatellite(id, moveTo = false) {
+            selectedSatId = id;
+            SATELLITES.forEach(s => {
+                const line = satOrbits.get(s.id);
+                if (line) line.material.opacity = s.id === id ? 0.78 : 0.14;
+            });
+            if (moveTo) {
+                followMode = true;
+                updateFollowBtnUI();
+            }
+            renderList();
+            updateTelemetry();
+        }
+
+        function updateTelemetry() {
+            const sat = SATELLITES.find(s => s.id === selectedSatId);
+            if (!sat) return;
+            const meta = CATEGORY_META[sat.category];
+            const { lat, lon } = getSatLatLon(sat, simTimeSec);
+            const velKmh = sat.liveVelKmh && simSpeed === 1 ? sat.liveVelKmh : Math.round(getOrbitalVelocityKmh(sat.altKm));
+            const groundDist = haversineKm(lat, lon, BKK_LAT, BKK_LON);
+            const slantDist = Math.round(Math.sqrt(groundDist ** 2 + sat.altKm ** 2));
+
+            document.getElementById('tel-name').textContent = sat.name;
+            document.getElementById('tel-dot').style.background = meta.color;
+            document.getElementById('tel-dot').style.color = meta.color;
+            document.getElementById('tel-norad').textContent = `NORAD: ${sat.norad}`;
+            document.getElementById('tel-cat').textContent = meta.label;
+            document.getElementById('tel-desc').textContent = sat.desc;
+
+            document.getElementById('tel-lat').textContent = `${Math.abs(lat).toFixed(2)}° ${lat >= 0 ? 'N' : 'S'}`;
+            document.getElementById('tel-lon').textContent = `${Math.abs(lon).toFixed(2)}° ${lon >= 0 ? 'E' : 'W'}`;
+            document.getElementById('tel-alt').textContent = `${sat.altKm.toLocaleString()} km`;
+            document.getElementById('tel-vel').textContent = `${velKmh.toLocaleString()} km/h`;
+            document.getElementById('tel-period').textContent = `${sat.periodMin.toFixed(1)} นาที`;
+            document.getElementById('tel-inc').textContent = `${sat.incDeg.toFixed(2)}°`;
+            document.getElementById('tel-bkk-dist').textContent = `${slantDist.toLocaleString()} km`;
+
+            // Sunlit indicator
+            const mesh = satMeshes.get(sat.id);
+            const sunlitEl = document.getElementById('tel-sunlit');
+            if (mesh) {
+                const satDir = mesh.position.clone().normalize();
+                const sunDir = sunLight.position.clone().normalize();
+                const isSunlit = satDir.dot(sunDir) > -0.18;
+                sunlitEl.innerHTML = isSunlit
+                    ? '<i class="fa-solid fa-sun mr-1"></i>รับแสงแดด'
+                    : '<i class="fa-solid fa-moon mr-1"></i>อยู่ในเงาโลก';
+                sunlitEl.className = isSunlit
+                    ? 'px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-300 border border-amber-500/30'
+                    : 'px-2 py-0.5 rounded-md bg-indigo-500/15 text-indigo-300 border border-indigo-500/30';
+            }
+
+            // Visibility over Thailand
+            const visEl = document.getElementById('tel-vis');
+            if (sat.geoLon !== undefined) {
+                visEl.textContent = 'ค้างฟ้าเหนือภูมิภาค';
+                visEl.className = 'px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300';
+            } else if (groundDist < 2200) {
+                visEl.textContent = 'เหนือขอบฟ้าไทย!';
+                visEl.className = 'px-1.5 py-0.5 rounded bg-emerald-500/25 text-emerald-300 animate-pulse';
+            } else {
+                visEl.textContent = 'นอกขอบฟ้า';
+                visEl.className = 'px-1.5 py-0.5 rounded bg-black/40 text-slate-400';
+            }
+        }
+
+        // ==========================================
+        // 5. EVENT BINDINGS
+        // ==========================================
+        document.getElementById('btn-reset-view').addEventListener('click', resetViewHome);
+        document.getElementById('btn-focus-th').addEventListener('click', focusThailand);
+        document.getElementById('btn-focus-moon').addEventListener('click', focusMoon);
+        document.getElementById('btn-follow-sat').addEventListener('click', () => {
+            followMode = !followMode;
+            updateFollowBtnUI();
+        });
+
+        document.getElementById('search-input').addEventListener('input', (e) => {
+            searchQuery = e.target.value;
+            renderList();
+        });
+
+        document.querySelectorAll('.cat-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                activeCat = btn.dataset.cat;
+                document.querySelectorAll('.cat-btn').forEach(b => b.classList.remove('active'));
+                btn.classList.add('active');
+                renderList();
+            });
+        });
+
+        // Play / Pause & Speed
+        const btnPlay = document.getElementById('btn-play-pause');
+        btnPlay.addEventListener('click', () => {
+            isPlaying = !isPlaying;
+            btnPlay.innerHTML = isPlaying ? '<i class="fa-solid fa-pause text-[10px]"></i>' : '<i class="fa-solid fa-play text-[10px] text-amber-300"></i>';
+        });
+        document.querySelectorAll('.speed-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                simSpeed = Number(btn.dataset.speed);
+                document.querySelectorAll('.speed-btn').forEach(b => b.classList.remove('active'));
+                btn.classList.add('active');
+            });
+        });
+
+        // Collapse / Expand panels
+        const leftPanel = document.getElementById('left-panel');
+        const expLeft = document.getElementById('btn-expand-left');
+        document.getElementById('btn-collapse-left').addEventListener('click', () => {
+            leftPanel.classList.add('-translate-x-[120%]');
+            expLeft.classList.remove('hidden'); expLeft.classList.add('flex');
+        });
+        expLeft.addEventListener('click', () => {
+            leftPanel.classList.remove('-translate-x-[120%]');
+            expLeft.classList.add('hidden'); expLeft.classList.remove('flex');
+        });
+
+        const rightPanel = document.getElementById('right-panel');
+        const expRight = document.getElementById('btn-expand-right');
+        document.getElementById('btn-collapse-right').addEventListener('click', () => {
+            rightPanel.classList.add('translate-x-[120%]');
+            expRight.classList.remove('hidden'); expRight.classList.add('flex');
+        });
+        expRight.addEventListener('click', () => {
+            rightPanel.classList.remove('translate-x-[120%]');
+            expRight.classList.add('hidden'); expRight.classList.remove('flex');
+        });
+
+        function bindToggle(id, callback) {
+            const btn = document.getElementById(id);
+            if (!btn) return;
+            btn.addEventListener('click', () => {
+                const isOn = btn.classList.toggle('active');
+                callback(isOn);
+            });
+        }
+
+        bindToggle('toggle-orbits', on => {
+            showOrbits = on;
+            satOrbits.forEach(line => { line.visible = on; });
+        });
+        bindToggle('toggle-footprint', on => {
+            showFootprint = on;
+            footprintMesh.visible = on;
+            nadirLine.visible = on;
+        });
+        bindToggle('toggle-clouds', on => { cloudMesh.visible = on && !isMinimalStyle; });
+        bindToggle('toggle-lights', on => { nightMesh.visible = on && !isMinimalStyle; });
+
+        // Toggle between Minimalist Monochrome (แบบในวิดีโอ) and Realistic NASA Globe
+        document.getElementById('toggle-globe-style').addEventListener('click', (e) => {
+            isMinimalStyle = !isMinimalStyle;
+            earthMesh.material = isMinimalStyle ? minimalEarthMat : earthMat;
+            moonMesh.material = isMinimalStyle ? moonMatMinimal : moonMatRealistic;
+            cloudMesh.visible = !isMinimalStyle && document.getElementById('toggle-clouds').classList.contains('active');
+            nightMesh.visible = !isMinimalStyle && document.getElementById('toggle-lights').classList.contains('active');
+            atmosMesh.visible = !isMinimalStyle;
+            starField.material.opacity = isMinimalStyle ? 0.25 : 0.92;
+
+            SATELLITES.forEach(s => {
+                const line = satOrbits.get(s.id);
+                if (line) {
+                    const isSel = s.id === selectedSatId;
+                    line.material.color.setHex(isMinimalStyle ? (isSel ? 0xffffff : 0x555555) : CATEGORY_META[s.category].hex);
+                    line.material.opacity = isSel ? 0.78 : (isMinimalStyle ? 0.22 : 0.14);
+                }
+            });
+
+            document.getElementById('globe-style-label').textContent = isMinimalStyle
+                ? 'สไตล์ลูกโลก: มินิมอล (ขาว-ดำ)'
+                : 'สไตล์ลูกโลก: ภาพถ่ายจริง (NASA)';
+        });
+
+        // Hover & Click 3D Satellites
+        const raycaster = new THREE.Raycaster();
+        const pointer = new THREE.Vector2();
+        const hoverLabel = document.getElementById('hover-label');
+        const hoverText = document.getElementById('hover-label-text');
+
+        window.addEventListener('pointermove', (e) => {
+            pointer.x = (e.clientX / window.innerWidth) * 2 - 1;
+            pointer.y = -(e.clientY / window.innerHeight) * 2 + 1;
+            raycaster.setFromCamera(pointer, camera);
+            const hits = raycaster.intersectObjects(Array.from(satMeshes.values()), true);
+            if (hits.length > 0) {
+                let obj = hits[0].object;
+                while (obj && !obj.userData.id) obj = obj.parent;
+                const sat = obj ? SATELLITES.find(s => s.id === obj.userData.id) : null;
+                if (sat) {
+                    document.body.style.cursor = 'pointer';
+                    hoverText.textContent = sat.name;
+                    hoverLabel.style.left = `${e.clientX}px`;
+                    hoverLabel.style.top = `${e.clientY}px`;
+                    hoverLabel.classList.remove('opacity-0');
+                    return;
+                }
+            }
+            document.body.style.cursor = 'default';
+            hoverLabel.classList.add('opacity-0');
+        });
+
+        window.addEventListener('click', (e) => {
+            if (e.target.closest('.hud') || e.target.closest('button') || e.target.closest('input')) return;
+            pointer.x = (e.clientX / window.innerWidth) * 2 - 1;
+            pointer.y = -(e.clientY / window.innerHeight) * 2 + 1;
+            raycaster.setFromCamera(pointer, camera);
+            const hits = raycaster.intersectObjects(Array.from(satMeshes.values()), true);
+            if (hits.length > 0) {
+                let obj = hits[0].object;
+                while (obj && !obj.userData.id) obj = obj.parent;
+                if (obj && obj.userData.id) selectSatellite(obj.userData.id, true);
+            }
+        });
+
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            controls.handleResize();
+        });
+
+        // ==========================================
+        // 6. MAIN 60FPS ANIMATION LOOP
+        // ==========================================
+        let lastTime = performance.now();
+        let lastHudUpdate = 0;
+
+        function animate(now) {
+            requestAnimationFrame(animate);
+            const dt = Math.min((now - lastTime) / 1000, 0.1);
+            lastTime = now;
+
+            if (isPlaying) simTimeSec += dt * simSpeed;
+
+            // Slow atmospheric cloud drift
+            cloudMesh.rotation.y += dt * 0.0045 * (isPlaying ? Math.min(simSpeed, 20) : 0);
+
+            // Real UTC solar terminator
+            updateSunAndEarthRotation(simTimeSec);
+
+            // Update Moon 3D orbit position
+            updateMoonPosition(simTimeSec);
+
+            // Pulse Bangkok marker
+            const pulse = 1 + 0.35 * Math.sin(now * 0.005);
+            bkkRing.scale.set(pulse, pulse, 1);
+
+            // Update satellite 3D positions
+            SATELLITES.forEach(sat => {
+                const mesh = satMeshes.get(sat.id);
+                const r = getVisualRadius(sat.altKm);
+                if (sat.liveLat !== undefined && sat.liveLon !== undefined && simSpeed === 1) {
+                    mesh.position.copy(latLonToVec3(sat.liveLat, sat.liveLon, r));
+                } else if (sat.geoLon !== undefined) {
+                    mesh.position.copy(latLonToVec3(sat.incDeg * Math.sin(simTimeSec * 0.0001), sat.geoLon, r));
+                } else {
+                    const nu = (sat.phaseDeg * Math.PI / 180) + (simTimeSec / (sat.periodMin * 60)) * Math.PI * 2;
+                    mesh.position.copy(computeOrbitalPosition3D(sat, nu, r));
+                }
+                mesh.lookAt(0, 0, 0);
+            });
+
+            // Selected satellite footprint & nadir line
+            const activeSat = SATELLITES.find(s => s.id === selectedSatId);
+            const activeMesh = activeSat ? satMeshes.get(activeSat.id) : null;
+            if (activeSat && activeMesh) {
+                const satPos = activeMesh.position;
+                const groundPt = satPos.clone().normalize().multiplyScalar(EARTH_RADIUS + 0.02);
+
+                if (showFootprint) {
+                    footprintMesh.position.copy(groundPt);
+                    footprintMesh.lookAt(0, 0, 0);
+                    const s = activeSat.altKm < 2000 ? 1.15 : activeSat.altKm < 25000 ? 2.4 : 3.2;
+                    footprintMesh.scale.set(s, s, 1);
+                    footprintMesh.material.color.setHex(CATEGORY_META[activeSat.category].hex);
+
+                    const p = nadirLine.geometry.attributes.position.array;
+                    p[0] = satPos.x; p[1] = satPos.y; p[2] = satPos.z;
+                    p[3] = groundPt.x; p[4] = groundPt.y; p[5] = groundPt.z;
+                    nadirLine.geometry.attributes.position.needsUpdate = true;
+                    nadirLine.computeLineDistances();
+                    nadirLine.material.color.setHex(CATEGORY_META[activeSat.category].hex);
+                }
+
+                // Follow mode (still lets user zoom freely)
+                if (followMode) {
+                    const dist = Math.max(camera.position.length(), 11.2);
+                    const desired = satPos.clone().normalize().multiplyScalar(dist);
+                    camera.position.lerp(desired, 0.045);
+                    controls.target.lerp(new THREE.Vector3(0, 0, 0), 0.08);
+                }
+            }
+
+            // Smooth camera transition for Reset View / Focus Thailand
+            if (camTween) {
+                camTween.t = Math.min(1, camTween.t + dt * 1.45);
+                const ease = 1 - Math.pow(1 - camTween.t, 3);
+                camera.position.lerpVectors(camTween.fromPos, camTween.toPos, ease);
+                controls.target.lerpVectors(camTween.fromLook, camTween.toLook, ease);
+                if (camTween.t >= 1) camTween = null;
+            }
+
+            // Update clocks & telemetry ~3Hz
+            if (now - lastHudUpdate > 300) {
+                lastHudUpdate = now;
+                updateTelemetry();
+                const d = new Date(simTimeSec * 1000);
+                document.getElementById('clock-utc').textContent = d.toISOString().substr(11, 8);
+                document.getElementById('clock-ict').textContent = d.toLocaleTimeString('th-TH', {
+                    timeZone: 'Asia/Bangkok', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false
+                });
+            }
+
+            controls.update();
+            renderer.render(scene, camera);
+        }
+
+        // Start Application
+        window.onload = () => {
+            // Default home position centered over Thailand / Southeast Asia
+            camera.position.copy(latLonToVec3(18, 102, 16.5));
+            controls.target.set(0, 0, 0);
+            controls.update();
+
+            renderList();
+            selectSatellite('iss', false);
+            updateFollowBtnUI();
+            fetchLiveISS();
+            setInterval(fetchLiveISS, 10000); // Sync ISS live position every 10s
+            animate(performance.now());
+        };
+    </script>
+</body>
+</html>
